@@ -1,69 +1,62 @@
 /*
   ESP32 Traffic Light + Crosswalk FSM
+  C-style Arduino version
 
   Walk button must be held for 2 seconds.
   Once accepted, the walk request is remembered.
 */
-
 
 // ========================================================
 // PIN DEFINITIONS
 // ========================================================
 
 // Car sensors
-const int NORTH_SENSOR = 26;
-const int EAST_SENSOR  = 32;
+#define NORTH_SENSOR 26
+#define EAST_SENSOR  32
 
 // North traffic light
-const int NORTH_RED    = 22;
-const int NORTH_YELLOW = 21;
-const int NORTH_GREEN  = 20;
+#define NORTH_RED     22
+#define NORTH_YELLOW  21
+#define NORTH_GREEN   20
 
 // East traffic light
-const int EAST_RED     = 15;
-const int EAST_YELLOW  = 13;
-const int EAST_GREEN   = 12;
+#define EAST_RED      15
+#define EAST_YELLOW   13
+#define EAST_GREEN    12
 
 // Crosswalk
-const int WALK_LED      = 7;   // Green
-const int DONT_WALK_LED = 5;   // Red
-const int WALK_BUTTON   = 25;
+#define WALK_LED       7
+#define DONT_WALK_LED  5
+#define WALK_BUTTON   25
 
 
 // ========================================================
 // STATES
 // ========================================================
 
-enum State {
-  NORTH_GO,
-  NORTH_WAIT,
-  EAST_GO,
-  EAST_WAIT,
-  PED_WALK,
-  PED_FLASH
-};
+typedef enum
+{
+    NORTH_GO,
+    NORTH_WAIT,
+    EAST_GO,
+    EAST_WAIT,
+    PED_WALK,
+    PED_FLASH
+
+} State;
 
 State currentState = NORTH_GO;
 
 
 // ========================================================
-// TIMING
+// TIMING CONSTANTS
 // ========================================================
 
-const unsigned long YELLOW_TIME = 2000;
-const unsigned long GREEN_TIME = 5000;
-
-// Walk button must be held this long
-const unsigned long WALK_HOLD_TIME = 2000;
-
-// How long WALK light stays green
-const unsigned long WALK_TIME = 5000;
-
-// How long DON'T WALK flashes
-const unsigned long FLASH_TIME = 5000;
-
-// Flash rate
-const unsigned long FLASH_INTERVAL = 500;
+#define YELLOW_TIME      2000UL
+#define GREEN_TIME       5000UL
+#define WALK_HOLD_TIME   2000UL
+#define FLASH_TIME       5000UL
+#define FLASH_INTERVAL    500UL
 
 unsigned long stateStartTime = 0;
 
@@ -72,13 +65,11 @@ unsigned long stateStartTime = 0;
 // WALK BUTTON VARIABLES
 // ========================================================
 
-bool walkRequest = false;
+int walkRequest = 0;
 
-// Button must first be seen RELEASED before it can be used
-bool walkArmed = false;
+int walkArmed = 0;
 
-// Tracks a current 2-second hold
-bool walkTiming = false;
+int walkTiming = 0;
 
 unsigned long walkPressStart = 0;
 
@@ -87,44 +78,65 @@ unsigned long walkPressStart = 0;
 // TRAFFIC MEMORY
 // ========================================================
 
-// Used after a pedestrian cycle to decide which
-// traffic direction should receive green.
-bool lastGreenWasNorth = true;
+int lastGreenWasNorth = 1;
+
+
+// ========================================================
+// FUNCTION PROTOTYPES
+// ========================================================
+
+void checkWalkButton(void);
+
+void changeState(State newState);
+
+void setLights(
+    int northRed,
+    int northYellow,
+    int northGreen,
+    int eastRed,
+    int eastYellow,
+    int eastGreen
+);
+
+void setCrosswalk(
+    int walk,
+    int dontWalk
+);
 
 
 // ========================================================
 // SETUP
 // ========================================================
 
-void setup() {
+void setup(void)
+{
+    Serial.begin(115200);
 
-  Serial.begin(115200);
+    // ---------------- CAR SENSORS ----------------
 
-  // ---------------- CAR SENSORS ----------------
+    pinMode(NORTH_SENSOR, INPUT_PULLDOWN);
+    pinMode(EAST_SENSOR, INPUT_PULLDOWN);
 
-  pinMode(NORTH_SENSOR, INPUT_PULLDOWN);
-  pinMode(EAST_SENSOR, INPUT_PULLDOWN);
+    // ---------------- WALK BUTTON ----------------
 
-  // ---------------- WALK BUTTON ----------------
+    pinMode(WALK_BUTTON, INPUT_PULLDOWN);
 
-  pinMode(WALK_BUTTON, INPUT_PULLDOWN);
+    // ---------------- TRAFFIC LIGHTS ----------------
 
-  // ---------------- TRAFFIC LIGHTS ----------------
+    pinMode(NORTH_RED, OUTPUT);
+    pinMode(NORTH_YELLOW, OUTPUT);
+    pinMode(NORTH_GREEN, OUTPUT);
 
-  pinMode(NORTH_RED, OUTPUT);
-  pinMode(NORTH_YELLOW, OUTPUT);
-  pinMode(NORTH_GREEN, OUTPUT);
+    pinMode(EAST_RED, OUTPUT);
+    pinMode(EAST_YELLOW, OUTPUT);
+    pinMode(EAST_GREEN, OUTPUT);
 
-  pinMode(EAST_RED, OUTPUT);
-  pinMode(EAST_YELLOW, OUTPUT);
-  pinMode(EAST_GREEN, OUTPUT);
+    // ---------------- CROSSWALK LIGHTS ----------------
 
-  // ---------------- CROSSWALK LIGHTS ----------------
+    pinMode(WALK_LED, OUTPUT);
+    pinMode(DONT_WALK_LED, OUTPUT);
 
-  pinMode(WALK_LED, OUTPUT);
-  pinMode(DONT_WALK_LED, OUTPUT);
-
-  stateStartTime = millis();
+    stateStartTime = millis();
 }
 
 
@@ -132,368 +144,348 @@ void setup() {
 // MAIN LOOP
 // ========================================================
 
-void loop() {
+void loop(void)
+{
+    // ------------------------------------------------------
+    // READ CAR SENSORS
+    // ------------------------------------------------------
 
-  // ------------------------------------------------------
-  // READ CAR SENSORS
-  // ------------------------------------------------------
-  //
-  // INPUT_PULLUP:
-  // LOW  = button pressed = car waiting
-  // HIGH = released       = no car waiting
+    int northCar =
+        (digitalRead(NORTH_SENSOR) == HIGH);
 
-  bool northCar = (digitalRead(NORTH_SENSOR) == HIGH);
-  bool eastCar  = (digitalRead(EAST_SENSOR) == HIGH);
+    int eastCar =
+        (digitalRead(EAST_SENSOR) == HIGH);
 
 
-  // ------------------------------------------------------
-  // CHECK WALK BUTTON
-  // ------------------------------------------------------
+    // ------------------------------------------------------
+    // CHECK WALK BUTTON
+    // ------------------------------------------------------
 
-  checkWalkButton();
+    checkWalkButton();
 
 
-  unsigned long elapsed = millis() - stateStartTime;
+    unsigned long elapsed =
+        millis() - stateStartTime;
 
 
-  // ======================================================
-  // STATE MACHINE
-  // ======================================================
+    // ======================================================
+    // STATE MACHINE
+    // ======================================================
 
-  switch (currentState) {
+    switch (currentState)
+    {
 
+        // ==================================================
+        // NORTH GREEN
+        // EAST RED
+        // DON'T WALK
+        // ==================================================
 
-    // ====================================================
-    // NORTH GREEN
-    // EAST RED
-    // DON'T WALK
-    // ====================================================
+        case NORTH_GO:
 
-    case NORTH_GO:
+            lastGreenWasNorth = 1;
 
-      lastGreenWasNorth = true;
+            setLights(
+                LOW, LOW, HIGH,
+                HIGH, LOW, LOW
+            );
 
-      setLights(
-        LOW, LOW, HIGH,      // North GREEN
-        HIGH, LOW, LOW       // East RED
-      );
+            setCrosswalk(
+                LOW,
+                HIGH
+            );
 
-      setCrosswalk(
-        LOW,                 // WALK OFF
-        HIGH                 // DON'T WALK ON
-      );
 
+            if (eastCar || walkRequest)
+            {
+                if (elapsed >= GREEN_TIME)
+                {
+                    changeState(NORTH_WAIT);
+                }
+            }
 
-      /*
-        Leave NORTH_GO if:
+            break;
 
-        1. East has a car waiting
-                    OR
-        2. A pedestrian requested a walk
-      */
 
-      if (eastCar || walkRequest) {
-        if (elapsed >= GREEN_TIME) {
-          changeState(NORTH_WAIT);
-        }
-      }
+        // ==================================================
+        // NORTH YELLOW
+        // EAST RED
+        // DON'T WALK
+        // ==================================================
 
-      break;
+        case NORTH_WAIT:
 
+            setLights(
+                LOW, HIGH, LOW,
+                HIGH, LOW, LOW
+            );
 
+            setCrosswalk(
+                LOW,
+                HIGH
+            );
 
-    // ====================================================
-    // NORTH YELLOW
-    // EAST RED
-    // DON'T WALK
-    // ====================================================
 
-    case NORTH_WAIT:
+            if (elapsed >= YELLOW_TIME)
+            {
+                if (walkRequest)
+                {
+                    walkRequest = 0;
 
-      setLights(
-        LOW, HIGH, LOW,      // North YELLOW
-        HIGH, LOW, LOW       // East RED
-      );
+                    changeState(PED_WALK);
+                }
 
-      setCrosswalk(
-        LOW,
-        HIGH
-      );
+                else
+                {
+                    changeState(EAST_GO);
+                }
+            }
 
+            break;
 
-      if (elapsed >= YELLOW_TIME && GREEN_TIME) {
 
-        // Pedestrian request gets serviced first
-        if (walkRequest) {
+        // ==================================================
+        // EAST GREEN
+        // NORTH RED
+        // DON'T WALK
+        // ==================================================
 
-          // Request is now being serviced
-          walkRequest = false;
+        case EAST_GO:
 
-          changeState(PED_WALK);
-        }
+            lastGreenWasNorth = 0;
 
-        else {
+            setLights(
+                HIGH, LOW, LOW,
+                LOW, LOW, HIGH
+            );
 
-          changeState(EAST_GO);
-        }
-      }
+            setCrosswalk(
+                LOW,
+                HIGH
+            );
 
-      break;
 
+            if (northCar || walkRequest)
+            {
+                if (elapsed >= GREEN_TIME)
+                {
+                    changeState(EAST_WAIT);
+                }
+            }
 
+            break;
 
-    // ====================================================
-    // EAST GREEN
-    // NORTH RED
-    // DON'T WALK
-    // ====================================================
 
-    case EAST_GO:
+        // ==================================================
+        // EAST YELLOW
+        // NORTH RED
+        // DON'T WALK
+        // ==================================================
 
-      lastGreenWasNorth = false;
+        case EAST_WAIT:
 
-      setLights(
-        HIGH, LOW, LOW,      // North RED
-        LOW, LOW, HIGH       // East GREEN
-      );
+            setLights(
+                HIGH, LOW, LOW,
+                LOW, HIGH, LOW
+            );
 
-      setCrosswalk(
-        LOW,
-        HIGH
-      );
+            setCrosswalk(
+                LOW,
+                HIGH
+            );
 
 
-      /*
-        Leave EAST_GO if:
+            if (elapsed >= YELLOW_TIME)
+            {
+                if (walkRequest)
+                {
+                    walkRequest = 0;
 
-        1. North has a car waiting
-                    OR
-        2. A pedestrian requested a walk
-      */
+                    changeState(PED_WALK);
+                }
 
-      if (northCar || walkRequest) {
-        if (elapsed >= GREEN_TIME) {
-          changeState(EAST_WAIT);
-        }
-      }
+                else
+                {
+                    changeState(NORTH_GO);
+                }
+            }
 
-      break;
+            break;
 
 
+        // ==================================================
+        // PEDESTRIAN WALK
+        // BOTH TRAFFIC LIGHTS RED
+        // ==================================================
 
-    // ====================================================
-    // EAST YELLOW
-    // NORTH RED
-    // DON'T WALK
-    // ====================================================
+        case PED_WALK:
 
-    case EAST_WAIT:
+            setLights(
+                HIGH, LOW, LOW,
+                HIGH, LOW, LOW
+            );
 
-      setLights(
-        HIGH, LOW, LOW,      // North RED
-        LOW, HIGH, LOW       // East YELLOW
-      );
+            setCrosswalk(
+                HIGH,
+                LOW
+            );
 
-      setCrosswalk(
-        LOW,
-        HIGH
-      );
 
+            if (elapsed >= GREEN_TIME)
+            {
+                changeState(PED_FLASH);
+            }
 
-      if (elapsed >= YELLOW_TIME) {
+            break;
 
-        // Pedestrian gets priority
-        if (walkRequest) {
 
-          walkRequest = false;
+        // ==================================================
+        // PEDESTRIAN FLASH
+        // BOTH TRAFFIC LIGHTS RED
+        // DON'T WALK FLASHING
+        // ==================================================
 
-          changeState(PED_WALK);
-        }
+        case PED_FLASH:
 
-        else {
+            setLights(
+                HIGH, LOW, LOW,
+                HIGH, LOW, LOW
+            );
 
-          changeState(NORTH_GO);
-        }
-      }
+            digitalWrite(WALK_LED, LOW);
 
-      break;
 
+            // Flash DON'T WALK every 500 ms
 
+            if ((elapsed / FLASH_INTERVAL) % 2 == 0)
+            {
+                digitalWrite(
+                    DONT_WALK_LED,
+                    HIGH
+                );
+            }
 
-    // ====================================================
-    // PEDESTRIAN WALK
-    //
-    // BOTH TRAFFIC LIGHTS RED
-    // WALK GREEN ON
-    // DON'T WALK OFF
-    // ====================================================
+            else
+            {
+                digitalWrite(
+                    DONT_WALK_LED,
+                    LOW
+                );
+            }
 
-    case PED_WALK:
 
-      setLights(
-        HIGH, LOW, LOW,      // North RED
-        HIGH, LOW, LOW       // East RED
-      );
+            // Pedestrian cycle finished
 
-      setCrosswalk(
-        HIGH,                // WALK ON
-        LOW                  // DON'T WALK OFF
-      );
+            if (elapsed >= FLASH_TIME)
+            {
+                digitalWrite(
+                    DONT_WALK_LED,
+                    HIGH
+                );
 
 
-      if (elapsed >= WALK_TIME) {
+                // Only North waiting
 
-        changeState(PED_FLASH);
-      }
+                if (northCar && !eastCar)
+                {
+                    changeState(NORTH_GO);
+                }
 
-      break;
 
+                // Only East waiting
 
+                else if (eastCar && !northCar)
+                {
+                    changeState(EAST_GO);
+                }
 
-    // ====================================================
-    // PEDESTRIAN FINISH
-    //
-    // BOTH TRAFFIC LIGHTS RED
-    // WALK OFF
-    // DON'T WALK FLASHING
-    // ====================================================
 
-    case PED_FLASH:
+                // Both waiting
 
-      setLights(
-        HIGH, LOW, LOW,      // North RED
-        HIGH, LOW, LOW       // East RED
-      );
+                else if (northCar && eastCar)
+                {
+                    if (lastGreenWasNorth)
+                    {
+                        changeState(EAST_GO);
+                    }
 
-      digitalWrite(WALK_LED, LOW);
+                    else
+                    {
+                        changeState(NORTH_GO);
+                    }
+                }
 
 
-      // Flash DON'T WALK every 500 ms
-      if ((elapsed / FLASH_INTERVAL) % 2 == 0) {
+                // Nobody waiting
 
-        digitalWrite(DONT_WALK_LED, HIGH);
-      }
+                else
+                {
+                    if (lastGreenWasNorth)
+                    {
+                        changeState(NORTH_GO);
+                    }
 
-      else {
+                    else
+                    {
+                        changeState(EAST_GO);
+                    }
+                }
+            }
 
-        digitalWrite(DONT_WALK_LED, LOW);
-      }
+            break;
+    }
 
 
-      // Pedestrian cycle finished
-      if (elapsed >= FLASH_TIME) {
+    // ======================================================
+    // DEBUG OUTPUT
+    // ======================================================
 
-        digitalWrite(DONT_WALK_LED, HIGH);
+    Serial.print("North Car: ");
+    Serial.print(northCar);
 
+    Serial.print(" | East Car: ");
+    Serial.print(eastCar);
 
-        /*
-          Decide who gets green next.
+    Serial.print(" | Walk Request: ");
+    Serial.print(walkRequest);
 
-          Only North car waiting:
-            -> North green
+    Serial.print(" | Walk Button: ");
+    Serial.print(
+        digitalRead(WALK_BUTTON) == HIGH
+    );
 
-          Only East car waiting:
-            -> East green
+    Serial.print(" | State: ");
 
-          Both waiting:
-            -> Give the opposite side a turn
 
-          Nobody waiting:
-            -> Return to whichever direction
-               was green before the walk request.
-        */
+    switch (currentState)
+    {
+        case NORTH_GO:
+            Serial.println("NORTH_GO");
+            break;
 
+        case NORTH_WAIT:
+            Serial.println("NORTH_WAIT");
+            break;
 
-        if (northCar && !eastCar) {
+        case EAST_GO:
+            Serial.println("EAST_GO");
+            break;
 
-          changeState(NORTH_GO);
-        }
+        case EAST_WAIT:
+            Serial.println("EAST_WAIT");
+            break;
 
-        else if (eastCar && !northCar) {
+        case PED_WALK:
+            Serial.println("PED_WALK");
+            break;
 
-          changeState(EAST_GO);
-        }
+        case PED_FLASH:
+            Serial.println("PED_FLASH");
+            break;
+    }
 
-        else if (northCar && eastCar) {
 
-          if (lastGreenWasNorth) {
-
-            changeState(EAST_GO);
-          }
-
-          else {
-
-            changeState(NORTH_GO);
-          }
-        }
-
-        else {
-
-          // No cars waiting
-
-          if (lastGreenWasNorth) {
-
-            changeState(NORTH_GO);
-          }
-
-          else {
-
-            changeState(EAST_GO);
-          }
-        }
-      }
-
-      break;
-  }
-
-
-  // ======================================================
-  // DEBUG
-  // ======================================================
-
-  Serial.print("North Car: ");
-  Serial.print(northCar);
-
-  Serial.print(" | East Car: ");
-  Serial.print(eastCar);
-
-  Serial.print(" | Walk Request: ");
-  Serial.print(walkRequest);
-
-  Serial.print(" | Walk Button: ");
-  Serial.print(digitalRead(WALK_BUTTON) == HIGH);
-
-  Serial.print(" | State: ");
-
-  switch (currentState) {
-
-    case NORTH_GO:
-      Serial.println("NORTH_GO");
-      break;
-
-    case NORTH_WAIT:
-      Serial.println("NORTH_WAIT");
-      break;
-
-    case EAST_GO:
-      Serial.println("EAST_GO");
-      break;
-
-    case EAST_WAIT:
-      Serial.println("EAST_WAIT");
-      break;
-
-    case PED_WALK:
-      Serial.println("PED_WALK");
-      break;
-
-    case PED_FLASH:
-      Serial.println("PED_FLASH");
-      break;
-  }
-
-
-  delay(20);
+    delay(20);
 }
 
 
@@ -501,45 +493,63 @@ void loop() {
 // WALK BUTTON
 // ========================================================
 
-void checkWalkButton() {
+void checkWalkButton(void)
+{
+    int walkButton =
+        digitalRead(WALK_BUTTON);
 
-  // INPUT_PULLDOWN:
-  // LOW  = released
-  // HIGH = pressed
 
-  bool walkButton = digitalRead(WALK_BUTTON);
+    // Button RELEASED
 
-  // Button RELEASED
-  if (walkButton == LOW) {
+    if (walkButton == LOW)
+    {
+        walkArmed = 1;
 
-    walkArmed = true;
-    walkTiming = false;
+        walkTiming = 0;
 
-    return;
-  }
+        return;
+    }
 
-  // Button PRESSED
-  if (!walkArmed) {
-    return;
-  }
 
-  if (!walkTiming) {
+    // Button PRESSED but not armed
 
-    walkTiming = true;
-    walkPressStart = millis();
+    if (!walkArmed)
+    {
+        return;
+    }
 
-    Serial.println("Walk button pressed - timing started");
-  }
 
-  if (millis() - walkPressStart >= WALK_HOLD_TIME) {
+    // Start timing button hold
 
-    walkRequest = true;
+    if (!walkTiming)
+    {
+        walkTiming = 1;
 
-    walkArmed = false;
-    walkTiming = false;
+        walkPressStart = millis();
 
-    Serial.println("*** WALK REQUEST ACCEPTED ***");
-  }
+        Serial.println(
+            "Walk button pressed - timing started"
+        );
+    }
+
+
+    // Button held for 2 seconds
+
+    if (
+        millis() - walkPressStart
+        >= WALK_HOLD_TIME
+    )
+    {
+        walkRequest = 1;
+
+        walkArmed = 0;
+
+        walkTiming = 0;
+
+        Serial.println(
+            "*** WALK REQUEST ACCEPTED ***"
+        );
+    }
 }
 
 
@@ -547,10 +557,11 @@ void checkWalkButton() {
 // CHANGE STATE
 // ========================================================
 
-void changeState(State newState) {
+void changeState(State newState)
+{
+    currentState = newState;
 
-  currentState = newState;
-  stateStartTime = millis();
+    stateStartTime = millis();
 }
 
 
@@ -559,21 +570,44 @@ void changeState(State newState) {
 // ========================================================
 
 void setLights(
-  bool northRed,
-  bool northYellow,
-  bool northGreen,
-  bool eastRed,
-  bool eastYellow,
-  bool eastGreen
-) {
+    int northRed,
+    int northYellow,
+    int northGreen,
+    int eastRed,
+    int eastYellow,
+    int eastGreen
+)
+{
+    digitalWrite(
+        NORTH_RED,
+        northRed
+    );
 
-  digitalWrite(NORTH_RED, northRed);
-  digitalWrite(NORTH_YELLOW, northYellow);
-  digitalWrite(NORTH_GREEN, northGreen);
+    digitalWrite(
+        NORTH_YELLOW,
+        northYellow
+    );
 
-  digitalWrite(EAST_RED, eastRed);
-  digitalWrite(EAST_YELLOW, eastYellow);
-  digitalWrite(EAST_GREEN, eastGreen);
+    digitalWrite(
+        NORTH_GREEN,
+        northGreen
+    );
+
+
+    digitalWrite(
+        EAST_RED,
+        eastRed
+    );
+
+    digitalWrite(
+        EAST_YELLOW,
+        eastYellow
+    );
+
+    digitalWrite(
+        EAST_GREEN,
+        eastGreen
+    );
 }
 
 
@@ -582,10 +616,17 @@ void setLights(
 // ========================================================
 
 void setCrosswalk(
-  bool walk,
-  bool dontWalk
-) {
+    int walk,
+    int dontWalk
+)
+{
+    digitalWrite(
+        WALK_LED,
+        walk
+    );
 
-  digitalWrite(WALK_LED, walk);
-  digitalWrite(DONT_WALK_LED, dontWalk);
+    digitalWrite(
+        DONT_WALK_LED,
+        dontWalk
+    );
 }
